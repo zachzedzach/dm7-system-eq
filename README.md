@@ -39,7 +39,9 @@ dynamics. It ranges from −60 to 0 dB and stays active when EQ is bypassed.
 For a +16.6 dB bass boost, start around −18 dB of trim and watch the output
 meters. Trim changes are smoothed and saved with the bank or scene.
 
-- Drag a numbered EQ point to change frequency and gain. Hold Shift during a
+- All four EQ points can move across 20 Hz–20 kHz and cross one another.
+  Click a band number or its controls to select it when points overlap.
+  Drag a numbered EQ point to change frequency and gain. Hold Shift during a
   drag to change Q while the point stays still. Moving sideways 20 points doubles
   or halves Q. Release Shift to resume moving.
   Hold Command to lock to the first direction of movement.

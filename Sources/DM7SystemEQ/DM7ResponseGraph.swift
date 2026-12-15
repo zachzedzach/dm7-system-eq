@@ -117,12 +117,12 @@ struct DM7ResponseGraph: View {
     var settings: DM7EQSettings
     let meters: DM7LiveMeters
     var rtaEnabled = true
+    @Binding var selectedBand: Int
     var onPreviewChange: (DM7EQSettings) -> Void
     var onSettingsChange: (DM7EQSettings) -> Void
     @State private var previewSettings: DM7EQSettings?
     private var displayedSettings: DM7EQSettings { previewSettings ?? settings }
     @State private var dragTarget: GraphTarget?
-    @State private var selectedBand = 0
     @State private var bandDrag: DM7BandDragState?
     @State private var filterStartFrequency: Double?
     @State private var responseCache = DM7ResponseCurveCache()
@@ -257,7 +257,11 @@ struct DM7ResponseGraph: View {
             guide.addLine(to: CGPoint(x: point.x, y: plot.maxY))
             context.stroke(guide, with: .color(DM7PerceptualColor.nodeColors[selectedBand].opacity(0.55)), lineWidth: 1)
         }
-        for (index, band) in displayedSettings.bands.enumerated() {
+        drawFilterMarker(displayedSettings.highPass, plot: plot, context: &context)
+        drawFilterMarker(displayedSettings.lowPass, plot: plot, context: &context)
+        let drawOrder = displayedSettings.bands.indices.filter { $0 != selectedBand } + [selectedBand]
+        for index in drawOrder where displayedSettings.bands.indices.contains(index) {
+            let band = displayedSettings.bands[index]
             let point = points[index]
             let color = DM7PerceptualColor.nodeColors[index]
             let outer = Path(ellipseIn: CGRect(x: point.x - 10, y: point.y - 10, width: 20, height: 20))
@@ -271,8 +275,6 @@ struct DM7ResponseGraph: View {
         }
         drawBandAnnotations(points: points, plot: plot, context: &context)
 
-        drawFilterMarker(displayedSettings.highPass, plot: plot, context: &context)
-        drawFilterMarker(displayedSettings.lowPass, plot: plot, context: &context)
     }
 
     private func drawBandAnnotations(points: [CGPoint], plot: CGRect, context: inout GraphicsContext) {
@@ -384,7 +386,9 @@ struct DM7ResponseGraph: View {
     }
 
     private func nearestTarget(to location: CGPoint, plot: CGRect) -> GraphTarget? {
-        var candidates: [(GraphTarget, CGFloat)] = displayedSettings.bands.enumerated().map { index, band in
+        let indices = [selectedBand] + displayedSettings.bands.indices.filter { $0 != selectedBand }
+        var candidates: [(GraphTarget, CGFloat)] = indices.filter { displayedSettings.bands.indices.contains($0) }.map { index in
+            let band = displayedSettings.bands[index]
             let point = CGPoint(x: xForFrequency(band.frequency, plot: plot), y: yForGain(band.gain, plot: plot))
             return (.band(index), hypot(point.x - location.x, point.y - location.y))
         }

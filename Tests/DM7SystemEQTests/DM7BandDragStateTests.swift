@@ -5,6 +5,32 @@ import XCTest
 final class DM7BandDragStateTests: XCTestCase {
     private let plot = CGSize(width: 600, height: 400)
 
+    func testEveryBandCanCrossOtherBandsAndReachBothEnds() {
+        for kind in DM7BandKind.allCases {
+            let initial = DM7BandSettings.defaults(for: kind)
+            for target in [20.0, 40, 10_000, 20_000] {
+                var drag = DM7BandDragState(band: initial, shiftDown: false, commandDown: false)
+                let dx = log(target / initial.frequency) / log(1_000) * Double(plot.width)
+                let result = drag.update(current: initial, translation: CGSize(width: dx, height: -50),
+                                         shiftDown: false, commandDown: false, plotSize: plot)
+                XCTAssertEqual(result.frequency, target, accuracy: 0.001, "Band \(kind), target \(target)")
+                XCTAssertEqual(result.gain, 5, accuracy: 0.001)
+            }
+        }
+    }
+
+    func testSecondBandWorksOutsideItsFormerRange() {
+        var settings = DM7EQSettings.default
+        settings.highPass.isEnabled = false
+        settings.lowPass.isEnabled = false
+        for frequency in [40.0, 12_000] {
+            settings.bands[1].frequency = frequency
+            settings.bands[1].gain = 6
+            let response = DM7EQProcessor.responseDB(at: frequency, settings: settings, sampleRate: 48_000)
+            XCTAssertEqual(response, 6, accuracy: 0.1)
+        }
+    }
+
     func testFinalPointerPositionDoesNotJumpOnRelease() {
         let initial = DM7BandSettings.defaults(for: .bass)
         var drag = DM7BandDragState(band: initial, shiftDown: false, commandDown: false)

@@ -9,14 +9,7 @@ enum DM7BandKind: Int, CaseIterable, Identifiable, Sendable, Codable {
     var id: Int { rawValue }
     var name: String { ["BASS", "LOW MID", "HIGH MID", "TREBLE"][rawValue] }
     var defaultShape: Shape { [.lowShelf, .bell, .bell, .highShelf][rawValue] }
-    var frequencyRange: ClosedRange<Double> {
-        switch self {
-        case .bass: 20...500
-        case .lowMid: 120...2_000
-        case .highMid: 500...8_000
-        case .treble: 1_500...20_000
-        }
-    }
+    var frequencyRange: ClosedRange<Double> { 20...20_000 }
     var defaultFrequency: Double { [100, 400, 1_600, 6_400][rawValue] }
     var defaultQ: Double { [0.8, 1.0, 1.0, 0.8][rawValue] }
 

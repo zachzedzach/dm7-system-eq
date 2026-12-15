@@ -17,6 +17,7 @@ enum DM7Palette {
 struct MainView: View {
     @ObservedObject var audio: SystemEQController
     @State private var turnTarget: TurnTarget?
+    @State private var selectedEQBand = 0
     @State private var heldTurnValue: Double?
     @State private var showLightSettings = false
     @State private var showTransitionSettings = false
@@ -536,6 +537,7 @@ struct MainView: View {
                 meters: audio.meters,
                 settings: audio.settings,
                 rtaEnabled: audio.rtaEnabled,
+                selectedBand: $selectedEQBand,
                 onPreviewChange: { audio.previewEQ($0) },
                 onSettingsChange: { audio.finishEQPreview($0) }
             )
@@ -799,6 +801,7 @@ struct MainView: View {
             HStack(spacing: 0) {
                 ForEach(DM7BandKind.allCases) { kind in
                     BandControl(kind: kind, value: bandBinding(kind.id), selection: $turnTarget)
+                        .simultaneousGesture(TapGesture().onEnded { selectedEQBand = kind.rawValue })
                     if kind != .treble {
                         Rectangle().fill(DM7Palette.separator.opacity(0.8)).frame(width: 1).padding(.vertical, 13)
                     }
@@ -1141,6 +1144,7 @@ private struct LiveResponseGraph: View {
     let meters: DM7LiveMeters
     let settings: DM7EQSettings
     let rtaEnabled: Bool
+    @Binding var selectedBand: Int
     let onPreviewChange: (DM7EQSettings) -> Void
     let onSettingsChange: (DM7EQSettings) -> Void
 
@@ -1149,6 +1153,7 @@ private struct LiveResponseGraph: View {
             settings: settings,
             meters: meters,
             rtaEnabled: rtaEnabled,
+            selectedBand: $selectedBand,
             onPreviewChange: onPreviewChange,
             onSettingsChange: onSettingsChange
         )
