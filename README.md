@@ -19,7 +19,8 @@ manually, or enable **Follow Mac output** in the audio menu to resume following
 the Mac. Closing the window stops processing.
 
 Start, stop and normal quit blend between direct playback and the full
-processed mix over 1 second by default. Set the duration from **Audio and
+processed mix over 1 second by default. Trim moves smoothly in decibels
+toward unity on stop or quit. Set the duration from **Audio and
 output → Audio transition time** between 20 ms and 5 s. Trim, EQ and output
 settings stay saved and are restored on start.
 

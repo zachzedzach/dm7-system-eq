@@ -18,6 +18,15 @@ final class RouteFadeTests: XCTestCase {
         XCTAssertTrue(fade.isDry)
     }
 
+    func testTrimCompensationAtDeepAttenuation() {
+        let gain: Float = 0.001
+        let correction = RouteFade.trimCompensation(wet: 0.5, trimGain: gain)
+        XCTAssertEqual(((1 - 0.5) + gain * 0.5) * correction, 0.0316228, accuracy: 0.000_001)
+        XCTAssertEqual(RouteFade.trimCompensation(wet: 0, trimGain: gain), 1)
+        XCTAssertEqual(RouteFade.trimCompensation(wet: 1, trimGain: gain), 1)
+        XCTAssertEqual(RouteFade.trimCompensation(wet: 0.5, trimGain: 1), 1)
+    }
+
     func testTrimmedAudioReturnsGraduallyToUntrimmedDirectAudio() {
         let processor = DM7EQProcessor()
         var settings = DM7EQSettings.default
@@ -32,7 +41,7 @@ final class RouteFadeTests: XCTestCase {
             processor.process($0.baseAddress!, frameCount: 960, channelCount: 2)
         }
         XCTAssertEqual(samples[0], 0.5, accuracy: 0.000_1)
-        XCTAssertEqual(samples[958], 0.275, accuracy: 0.002)
+        XCTAssertEqual(samples[958], 0.5 * pow(10.0, -10.0 / 20.0), accuracy: 0.002)
         XCTAssertEqual(samples[1918], 0.05, accuracy: 0.000_1)
         processor.fadeRouteToDry(seconds: 0.02)
         samples = [Float](repeating: 0.5, count: 960 * 2)
@@ -40,7 +49,7 @@ final class RouteFadeTests: XCTestCase {
             processor.process($0.baseAddress!, frameCount: 960, channelCount: 2)
         }
         XCTAssertEqual(samples[0], 0.05, accuracy: 0.000_1)
-        XCTAssertEqual(samples[958], 0.275, accuracy: 0.002)
+        XCTAssertEqual(samples[958], 0.5 * pow(10.0, -10.0 / 20.0), accuracy: 0.002)
         XCTAssertEqual(samples[1918], 0.5, accuracy: 0.000_1)
         XCTAssertTrue(processor.routeFadeFinished)
     }

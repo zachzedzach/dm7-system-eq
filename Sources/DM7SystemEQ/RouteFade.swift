@@ -12,6 +12,15 @@ struct RouteFade {
         return min(max(value, minimumDuration), maximumDuration)
     }
 
+    /// Correct the linear crossfade so trim moves evenly in decibels.
+    /// The correction never increases the level of the linear blend.
+    static func trimCompensation(wet: Float, trimGain: Float) -> Float {
+        guard wet > 0, wet < 1, trimGain > 0, trimGain < 1 else { return 1 }
+        let linearBlend = (1 - wet) + trimGain * wet
+        let decibelBlend = expf(logf(trimGain) * wet)
+        return min(1, decibelBlend / linearBlend)
+    }
+
     private(set) var position: Double = 1
     private var target: Double = 1
     private var step: Double = 0

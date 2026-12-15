@@ -286,6 +286,9 @@ final class DM7EQProcessor: AudioProcessor {
             } else if wet < 1 {
                 left = directLeft + (left - directLeft) * wet
                 right = directRight + (right - directRight) * wet
+                let trimCorrection = RouteFade.trimCompensation(wet: wet, trimGain: inputGain)
+                left *= trimCorrection
+                right *= trimCorrection
             }
             samples[offset] = left
             blockPeakLeft = max(blockPeakLeft, abs(left))
