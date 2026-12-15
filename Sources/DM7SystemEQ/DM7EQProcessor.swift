@@ -31,6 +31,7 @@ final class DM7EQProcessor: AudioProcessor {
     private let inputGainTarget = Atomic<Float>(1)
     private let postGainTargetDB = Atomic<Float>(0)
     private let autoGainEnabled = Atomic<Bool>(true)
+    private let autoCorrectionDB = Atomic<Float>(0)
     private var postGain = DM7AutoGain()
     private let autoGainReadout = Atomic<Float>(0)
     private var inputGain: Float = 1
@@ -98,6 +99,7 @@ final class DM7EQProcessor: AudioProcessor {
         analyzerQueue = DispatchQueue(label: "io.github.zachzedzach.dm7systemeq.rta", qos: .userInitiated)
         fftSetup = vDSP_create_fftsetup(Self.fftLog2Size, FFTRadix(kFFTRadix2))
         publishCoefficients(for: controlSettings, sampleRate: 44_100)
+        updateAutoCorrection(for: controlSettings, sampleRate: 44_100)
         buildHannWindow()
         startAnalyzer()
     }
@@ -124,7 +126,10 @@ final class DM7EQProcessor: AudioProcessor {
         previous.inputTrimDB = settings.inputTrimDB
         previous.postGainDB = settings.postGainDB
         previous.autoGainEnabled = settings.autoGainEnabled
-        if previous != settings { publishCoefficients(for: settings, sampleRate: rate) }
+        if previous != settings {
+            publishCoefficients(for: settings, sampleRate: rate)
+            updateAutoCorrection(for: settings, sampleRate: rate)
+        }
     }
 
     func update(dynamicsSettings: DM7DynamicsSettings) {
@@ -175,7 +180,6 @@ final class DM7EQProcessor: AudioProcessor {
         cueStep = Float(1 / (rate * 0.010))
         inputGainStep = Float(1 - exp(-1 / (rate * 0.005)))
         inputGain = inputGainTarget.load(ordering: .relaxed)
-        postGain.prepare(sampleRate: rate, manualDB: postGainTargetDB.load(ordering: .relaxed))
         cueMix = cueEnabled.load(ordering: .acquiring) ? 1 : 0
         outputStage.prepare(sampleRate: rate)
         settingsLock.lock()
@@ -183,6 +187,9 @@ final class DM7EQProcessor: AudioProcessor {
         let dynamicsSettings = controlDynamicsSettings
         settingsLock.unlock()
         publishCoefficients(for: settings, sampleRate: rate)
+        updateAutoCorrection(for: settings, sampleRate: rate)
+        postGain.prepare(sampleRate: rate, manualDB: postGainTargetDB.load(ordering: .relaxed),
+                         autoDB: autoGainEnabled.load(ordering: .relaxed) ? autoCorrectionDB.load(ordering: .relaxed) : 0)
         dynamicsConfiguration.publish(DynamicsParameters(settings: dynamicsSettings, sampleRate: rate))
     }
 
@@ -216,8 +223,8 @@ final class DM7EQProcessor: AudioProcessor {
         activeDynamics = dynamicsConfiguration.read(fallback: activeDynamics)
         let cueTarget: Float = cueEnabled.load(ordering: .acquiring) ? 1 : 0
         let trimTarget = inputGainTarget.load(ordering: .relaxed)
-        postGain.beginBlock(enabled: autoGainEnabled.load(ordering: .relaxed),
-                            manualDB: postGainTargetDB.load(ordering: .relaxed), frameCount: frameCount)
+        let autoDB = autoGainEnabled.load(ordering: .relaxed) ? autoCorrectionDB.load(ordering: .relaxed) : 0
+        postGain.beginBlock(manualDB: postGainTargetDB.load(ordering: .relaxed), autoDB: autoDB)
         let routeGoal = routeTarget.load(ordering: .acquiring)
         routeFade.setTarget(Double(routeGoal), sampleRate: sampleRate.load(ordering: .relaxed),
                             seconds: routeSeconds.load(ordering: .relaxed))
@@ -294,8 +301,7 @@ final class DM7EQProcessor: AudioProcessor {
             let dynamicsGain = gateGainLinear * compressorGainLinear * makeupGain
             var left = samples[offset] * dynamicsGain
             var right = activeChannels > 1 ? samples[offset + 1] * dynamicsGain : left
-            let post = postGain.frame(dryL: directLeft, dryR: directRight,
-                                      wetL: left, wetR: right, stereo: activeChannels > 1)
+            let post = postGain.frame()
             left *= post
             right *= post
             if cueMix < cueTarget {
@@ -313,7 +319,10 @@ final class DM7EQProcessor: AudioProcessor {
             } else if wet < 1 {
                 left = directLeft + (left - directLeft) * wet
                 right = directRight + (right - directRight) * wet
-                let effectiveGain = inputGain * (post + (1 - post) * cueMix)
+                // Automatic makeup is part of the EQ sound. Crossfade that
+                // complete sound without applying a second level correction.
+                let manual = postGain.manualGain
+                let effectiveGain = inputGain * (manual + (1 - manual) * cueMix)
                 let trimCorrection = RouteFade.trimCompensation(wet: wet, trimGain: effectiveGain)
                 left *= trimCorrection
                 right *= trimCorrection
@@ -333,7 +342,6 @@ final class DM7EQProcessor: AudioProcessor {
             }
         }
 
-        postGain.endBlock()
         autoGainReadout.store(postGain.currentAutoDB, ordering: .relaxed)
         analyzerWriteIndex.store(writeIndex, ordering: .releasing)
         if routeFade.isDry { routeIsDry.store(true, ordering: .releasing) }
@@ -482,6 +490,11 @@ final class DM7EQProcessor: AudioProcessor {
             }
         }
         return min(max(response, -96), 24)
+    }
+
+    private func updateAutoCorrection(for settings: DM7EQSettings, sampleRate: Double) {
+        let response = Self.responseCurve(settings: settings, count: 96, sampleRate: sampleRate)
+        autoCorrectionDB.store(DM7AutoGain.makeupDB(response: response), ordering: .relaxed)
     }
 
     private func publishCoefficients(for settings: DM7EQSettings, sampleRate: Double) {

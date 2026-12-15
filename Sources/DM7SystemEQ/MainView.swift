@@ -468,12 +468,6 @@ struct MainView: View {
                 .padding(.horizontal, 10)
                 .frame(height: 29)
                 .background(Color(hex: 0x41484A), in: RoundedRectangle(cornerRadius: 3))
-            HeaderValueControl(
-                title: "POST",
-                value: Binding(get: { audio.settings.postGainDB }, set: { audio.settings.postGainDB = $0 }),
-                range: -20...20, decimals: 1, defaultValue: 0, unit: "dB", selection: $turnTarget
-            )
-            .help("Gain after EQ and dynamics")
             AutoGainControl(meters: audio.meters, enabled: audio.settings.autoGainEnabled) {
                 audio.settings.autoGainEnabled.toggle()
             }
@@ -501,7 +495,9 @@ struct MainView: View {
                     HStack(spacing: 3) {
                         LiveMeterRails(meters: audio.meters, input: true, width: 15)
                         PreviewSurface(preview: audio.dragPreview) {
-                            DM7InputTrimFader(
+                            DM7LevelFader(
+                                title: "TRIM", accessibilityName: "Input trim",
+                                range: -60...0, ticks: [0, -6, -12, -24, -40, -60],
                                 value: displayEQ.inputTrimDB,
                                 selected: turnTarget?.id == "input-trim",
                                 onSelect: { turnTarget = inputTrimTarget },
@@ -525,6 +521,28 @@ struct MainView: View {
 
                 graphContents
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                PreviewSurface(preview: audio.dragPreview) {
+                    DM7LevelFader(
+                        title: "POST", accessibilityName: "Post EQ gain",
+                        range: -20...20, ticks: [20, 10, 0, -10, -20],
+                        value: displayEQ.postGainDB,
+                        selected: turnTarget?.id == "post-gain",
+                        onSelect: { turnTarget = postGainTarget },
+                        onChange: { value in
+                            guard value != displayEQ.postGainDB else { return }
+                            var next = displayEQ
+                            next.postGainDB = min(max(value, -20), 20)
+                            audio.previewEQ(next)
+                        },
+                        onEnd: {
+                            if let next = audio.dragPreview.settings { audio.finishEQPreview(next) }
+                        }
+                    )
+                }
+                .padding(.vertical, 5)
+                .frame(width: 32)
+                .background(Color(hex: 0x30343A))
+                .help("Post EQ gain")
             }
         }
         .background(Color(hex: 0x30343A))
@@ -744,6 +762,13 @@ struct MainView: View {
     }
 
     private var displayEQ: DM7EQSettings { audio.dragPreview.settings ?? audio.settings }
+
+    private var postGainTarget: TurnTarget {
+        TurnTarget(id: "post-gain", label: "POST GAIN", value: Binding(
+            get: { displayEQ.postGainDB },
+            set: { audio.settings.postGainDB = min(max($0, -20), 20) }
+        ), range: -20...20, defaultValue: 0, unit: "dB", decimals: 1)
+    }
 
     private var inputTrimTarget: TurnTarget {
         TurnTarget(id: "input-trim", label: "INPUT TRIM", value: Binding(
@@ -1116,7 +1141,7 @@ private struct AutoGainControl: View {
             .background(enabled ? DM7Palette.green : Color(hex: 0x404749), in: RoundedRectangle(cornerRadius: 3))
         }
         .buttonStyle(.plain)
-        .help("Match processed loudness to direct playback")
+        .help("Apply fixed EQ makeup gain")
         .accessibilityLabel("Automatic gain matching")
         .accessibilityValue(enabled ? "On" : "Off")
     }

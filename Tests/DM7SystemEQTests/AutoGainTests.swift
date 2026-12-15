@@ -2,28 +2,51 @@ import XCTest
 @testable import DM7SystemEQ
 
 final class AutoGainTests: XCTestCase {
-    func testMatchesProgramLevelAndLimitsBoostToPeakHeadroom() {
-        var stage = DM7AutoGain()
-        stage.prepare(sampleRate: 48_000, manualDB: 0)
-        for _ in 0..<600 {
-            stage.beginBlock(enabled: true, manualDB: 0, frameCount: 480)
-            for _ in 0..<480 {
-                _ = stage.frame(dryL: 0.2, dryR: 0.2, wetL: 0.1, wetR: 0.1, stereo: true)
-            }
-            stage.endBlock()
-        }
-        XCTAssertEqual(stage.currentAutoDB, 6.02, accuracy: 0.2)
+    func testMakeupIsFixedFromEQResponse() {
+        XCTAssertEqual(DM7AutoGain.makeupDB(response: [0, 0, 0]), 0, accuracy: 0.001)
+        XCTAssertEqual(DM7AutoGain.makeupDB(response: [6, 6, 6]), -6, accuracy: 0.001)
+        XCTAssertEqual(DM7AutoGain.makeupDB(response: [-6, -6, -6]), 6, accuracy: 0.001)
+        XCTAssertEqual(DM7AutoGain.makeupDB(response: [30]), -12, accuracy: 0.001)
+        XCTAssertEqual(DM7AutoGain.makeupDB(response: [-80]), 12, accuracy: 0.001)
+    }
 
-        stage = DM7AutoGain()
-        stage.prepare(sampleRate: 48_000, manualDB: 0)
-        for _ in 0..<600 {
-            stage.beginBlock(enabled: true, manualDB: 0, frameCount: 480)
-            for _ in 0..<480 {
-                _ = stage.frame(dryL: 1.6, dryR: 1.6, wetL: 0.8, wetR: 0.8, stereo: true)
+    func testAutoGainDoesNotRideProgramLevel() {
+        var stage = DM7AutoGain()
+        stage.prepare(sampleRate: 48_000, manualDB: 0, autoDB: -6)
+        stage.beginBlock(manualDB: 0, autoDB: -6)
+        var gain: Float = 0
+        for _ in 0..<48_000 { gain = stage.frame() }
+        XCTAssertEqual(gain, pow(10, -6.0 / 20), accuracy: 0.00001)
+        XCTAssertEqual(stage.currentAutoDB, -6, accuracy: 0.001)
+        stage.beginBlock(manualDB: 0, autoDB: 6)
+        let first = stage.frame()
+        XCTAssertLessThan(first, 0.51)
+        for _ in 0..<96_000 { _ = stage.frame() }
+        XCTAssertEqual(stage.currentAutoDB, 6, accuracy: 0.02)
+    }
+
+    func testEQMakeupPreservesTheDifferenceBetweenQuietAndLoudPassages() {
+        let processor = DM7EQProcessor()
+        var settings = DM7EQSettings.default
+        settings.highPass.isEnabled = false
+        settings.bands[1].frequency = 1_000
+        settings.bands[1].gain = 6
+        processor.update(settings: settings)
+        processor.prepare(sampleRate: 48_000)
+        func render(_ amplitude: Float) -> Float {
+            var samples = (0..<9_600).map { index in
+                amplitude * sinf(2 * .pi * 1_000 * Float(index / 2) / 48_000)
             }
-            stage.endBlock()
+            samples.withUnsafeMutableBufferPointer {
+                processor.process($0.baseAddress!, frameCount: 4_800, channelCount: 2)
+            }
+            return sqrt(samples.suffix(2_000).reduce(Float(0)) { $0 + $1 * $1 } / 2_000)
         }
-        XCTAssertEqual(stage.currentAutoDB, -20 * log10(0.8), accuracy: 0.2)
+        let quiet = render(0.02)
+        let correction = processor.currentAutoGainDB
+        let loud = render(0.2)
+        XCTAssertEqual(loud / quiet, 10, accuracy: 0.02)
+        XCTAssertEqual(processor.currentAutoGainDB, correction, accuracy: 0.001)
     }
 
     func testManualPostGainAndQuitFade() {
@@ -84,16 +107,14 @@ final class AutoGainTests: XCTestCase {
         XCTAssertEqual(settings.inputTrimDB, -6)
     }
 
-    func testSilenceDoesNotIncreaseGainAndDisableReturnsToUnity() {
+    func testDisablingAutoReturnsSmoothlyToUnity() {
         var stage = DM7AutoGain()
-        stage.prepare(sampleRate: 48_000, manualDB: -6)
-        stage.beginBlock(enabled: true, manualDB: -6, frameCount: 480)
-        for _ in 0..<480 { _ = stage.frame(dryL: 0, dryR: 0, wetL: 0, wetR: 0, stereo: true) }
-        stage.endBlock()
-        XCTAssertEqual(stage.currentAutoDB, 0, accuracy: 0.001)
-        stage.beginBlock(enabled: false, manualDB: 0, frameCount: 48_000)
+        stage.prepare(sampleRate: 48_000, manualDB: -6, autoDB: -6)
+        stage.beginBlock(manualDB: 0, autoDB: 0)
+        let first = stage.frame()
+        XCTAssertLessThan(first, 0.26)
         var gain: Float = 0
-        for _ in 0..<48_000 { gain = stage.frame(dryL: 0, dryR: 0, wetL: 0, wetR: 0, stereo: true) }
+        for _ in 0..<96_000 { gain = stage.frame() }
         XCTAssertEqual(gain, 1, accuracy: 0.001)
     }
 }

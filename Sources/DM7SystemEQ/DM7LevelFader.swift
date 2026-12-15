@@ -1,6 +1,10 @@
 import SwiftUI
 
-struct DM7InputTrimFader: View {
+struct DM7LevelFader: View {
+    let title: String
+    let accessibilityName: String
+    let range: ClosedRange<Double>
+    let ticks: [Double]
     let value: Double
     let selected: Bool
     let onSelect: () -> Void
@@ -10,19 +14,20 @@ struct DM7InputTrimFader: View {
 
     var body: some View {
         VStack(spacing: 2) {
-            Text("TRIM")
+            Text(title)
                 .font(.custom("Allo Variable", size: 7, relativeTo: .caption).weight(.bold))
                 .foregroundStyle(DM7Palette.muted)
             GeometryReader { geometry in
                 let height = max(geometry.size.height - 16, 1)
-                let center = 8 + CGFloat(-value / 60) * height
+                let span = range.upperBound - range.lowerBound
+                let center = 8 + CGFloat((range.upperBound - value) / span) * height
                 ZStack(alignment: .top) {
                     Canvas { context, size in
                         let x = size.width / 2
                         let track = CGRect(x: x - 2, y: 8, width: 4, height: height)
                         context.fill(Path(roundedRect: track, cornerRadius: 2), with: .color(Color(white: 0.08)))
-                        for db in [0.0, 6, 12, 24, 40, 60] {
-                            let y = 8 + CGFloat(db / 60) * height
+                        for db in ticks {
+                            let y = 8 + CGFloat((range.upperBound - db) / span) * height
                             var tick = Path()
                             tick.move(to: CGPoint(x: 1, y: y))
                             tick.addLine(to: CGPoint(x: 6, y: y))
@@ -53,7 +58,7 @@ struct DM7InputTrimFader: View {
                                 ? gesture.startLocation.y - center : 0
                         }
                         let y = min(max(gesture.location.y - (grabOffset ?? 0) - 8, 0), height)
-                        onChange(-60 * Double(y / height))
+                        onChange(range.upperBound - span * Double(y / height))
                     }
                     .onEnded { _ in
                         grabOffset = nil
@@ -72,13 +77,13 @@ struct DM7InputTrimFader: View {
         }
         .frame(width: 27)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Input trim")
+        .accessibilityLabel(accessibilityName)
         .accessibilityValue(String(format: "%.1f decibels", value))
         .accessibilityAdjustableAction { direction in
             onSelect()
             switch direction {
-            case .increment: onChange(min(0, value + 1))
-            case .decrement: onChange(max(-60, value - 1))
+            case .increment: onChange(min(range.upperBound, value + 1))
+            case .decrement: onChange(max(range.lowerBound, value - 1))
             @unknown default: return
             }
             onEnd()
