@@ -8,19 +8,23 @@ final class ConsoleWindowSizing: ObservableObject {
     private static let originalKey = "dm7ConsoleOriginalFrame"
 
     private weak var window: NSWindow?
-    private var moveObserver: NSObjectProtocol?
+    private var observers: [NSObjectProtocol] = []
+    private var isLiveResizing = false
     @Published private(set) var currentScale = 1.0
 
     deinit {
-        if let moveObserver { NotificationCenter.default.removeObserver(moveObserver) }
+        for observer in observers { NotificationCenter.default.removeObserver(observer) }
     }
 
     func attach(_ window: NSWindow) {
         guard self.window !== window else { return }
-        if let moveObserver { NotificationCenter.default.removeObserver(moveObserver) }
+        for observer in observers { NotificationCenter.default.removeObserver(observer) }
+        observers.removeAll()
         self.window = window
-        window.styleMask.remove(.resizable)
-        window.standardWindowButton(.zoomButton)?.isEnabled = false
+        window.styleMask.insert(.resizable)
+        window.aspectRatio = Self.baseSize
+        window.minSize = NSSize(width: 600, height: 600 * Self.baseSize.height / Self.baseSize.width)
+        window.standardWindowButton(.zoomButton)?.isEnabled = true
 
         let defaults = UserDefaults.standard
         if let saved = defaults.string(forKey: Self.frameKey) {
@@ -33,10 +37,23 @@ final class ConsoleWindowSizing: ObservableObject {
             defaults.set(NSStringFromRect(window.frame), forKey: Self.originalKey)
         }
         saveFrame()
-        moveObserver = NotificationCenter.default.addObserver(
-            forName: NSWindow.didMoveNotification, object: window, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.saveFrame() }
+        for name in [NSWindow.willStartLiveResizeNotification, NSWindow.didResizeNotification,
+                     NSWindow.didEndLiveResizeNotification, NSWindow.didMoveNotification] {
+            observers.append(NotificationCenter.default.addObserver(
+                forName: name, object: window, queue: .main
+            ) { [weak self] notification in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    if notification.name == NSWindow.willStartLiveResizeNotification {
+                        self.isLiveResizing = true
+                    } else if notification.name == NSWindow.didEndLiveResizeNotification {
+                        self.isLiveResizing = false
+                        self.saveFrame()
+                    } else if !self.isLiveResizing {
+                        self.saveFrame()
+                    }
+                }
+            })
         }
     }
 

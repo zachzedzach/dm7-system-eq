@@ -34,7 +34,7 @@ struct DM7SystemEQApp: App {
                 .onAppear { delegate.audio = audio }
         }
         .defaultSize(width: 1_056, height: 900)
-        .windowResizability(.contentSize)
+        .windowResizability(.automatic)
         .windowStyle(.hiddenTitleBar)
         .commands {
             CommandGroup(after: .windowArrangement) {

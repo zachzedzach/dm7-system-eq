@@ -18,9 +18,9 @@ your existing EQ when upgrading. Choose an output from the picker to route
 manually, or enable **Follow Mac output** in the audio menu to resume following
 the Mac. Closing the window stops processing.
 
-The window is locked at its saved size. Use **Window → Console Size** to scale
-the entire surface or restore its original size. The chosen size and window
-position are remembered.
+Drag a window edge or corner to scale the whole console at a fixed aspect
+ratio. **Window → Console Size** also offers size presets and restores the
+original size. The chosen size and position are remembered.
 
 Start, stop and normal quit blend between direct playback and the full
 processed mix over 1 second by default. Trim moves smoothly in decibels
