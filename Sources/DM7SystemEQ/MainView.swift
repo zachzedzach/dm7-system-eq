@@ -66,7 +66,6 @@ struct MainView: View {
             .background(Color(hex: 0x15171B))
         }
         .ignoresSafeArea(.container, edges: .top)
-        .frame(minWidth: 1000, minHeight: 852)
         .foregroundStyle(DM7Palette.ink)
         .preferredColorScheme(.dark)
         .onAppear {

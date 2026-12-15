@@ -18,6 +18,10 @@ your existing EQ when upgrading. Choose an output from the picker to route
 manually, or enable **Follow Mac output** in the audio menu to resume following
 the Mac. Closing the window stops processing.
 
+The window is locked at its saved size. Use **Window → Console Size** to scale
+the entire surface or restore its original size. The chosen size and window
+position are remembered.
+
 Start, stop and normal quit blend between direct playback and the full
 processed mix over 1 second by default. Trim moves smoothly in decibels
 toward unity on stop or quit. Set the duration from **Audio and
