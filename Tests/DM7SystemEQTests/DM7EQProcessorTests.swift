@@ -418,6 +418,25 @@ final class DM7EQProcessorTests: XCTestCase {
         XCTAssertEqual(sdr.x, 1, accuracy: 0.02)
     }
 
+    func testStandardDisplayIndicatorsUseBoundedEncodedP3() throws {
+        guard let renderer = LightRenderer.shared else { throw XCTSkip("Metal is unavailable") }
+        func pixel(_ brightness: Float, _ x: Int, _ y: Int) throws -> SIMD4<Float> {
+            try XCTUnwrap(renderer.sampleStandardIndicator(band: 0, shape: 0,
+                brightness: brightness, x: x, y: y))
+        }
+        let full = try pixel(1, 54, 15)
+        let dim = try pixel(0.5, 54, 15)
+        let over = try pixel(2, 54, 15)
+        XCTAssertEqual(full.x, 1, accuracy: 0.005)
+        XCTAssertEqual(dim.x, 0.735, accuracy: 0.01)
+        XCTAssertEqual(over.x, full.x, accuracy: 0.005)
+        XCTAssertEqual(try pixel(1, 2, 2).w, 0, accuracy: 0.005)
+        let meter = try XCTUnwrap(renderer.sampleStandardIndicator(band: 0, shape: 2,
+            brightness: 1, x: 15, y: 582, size: CGSize(width: 15, height: 300), level: 1))
+        XCTAssertGreaterThan(meter.y, meter.x)
+        XCTAssertLessThanOrEqual(meter.y, 1)
+    }
+
     func testEncoderLEDIsCurved() throws {
         guard let renderer = LightRenderer.shared else { throw XCTSkip("Metal is unavailable") }
         func alpha(_ x: Int, _ y: Int) throws -> Float {

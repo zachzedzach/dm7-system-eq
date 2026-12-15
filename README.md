@@ -49,7 +49,8 @@ meters. Trim changes are smoothed and saved with the bank or scene.
   chroma at the Display P3 boundary in OKLCH. Graph nodes use subdued SDR
   colors. The tapered, fluted encoders have curved LED windows in the band
   colors. Use the sun button to adjust indicator brightness. At 100%, the LEDs
-  use the screen's available Display P3 HDR headroom. The input and output L/R meters use the
+  use the screen's available HDR headroom. On SDR screens, the same lights
+  use standard brightness automatically. The input and output L/R meters use the
   same brightness setting for their green, yellow and red segments. The lights
   have no halo.
   Bands 1 and 4 switch between shelf and bell. Each band and the whole EQ have

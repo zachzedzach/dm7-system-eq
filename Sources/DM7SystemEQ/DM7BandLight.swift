@@ -3,7 +3,7 @@ import Metal
 import QuartzCore
 import SwiftUI
 
-// A small extended-range Metal layer supplies the console's illuminated LEDs.
+// The LEDs use standard color on SDR screens and extended color on HDR screens.
 struct DM7BandLight: NSViewRepresentable {
     enum Shape: Float { case strip = 0, ring = 1, meter = 2 }
     let band: Int
@@ -24,19 +24,18 @@ struct DM7BandLight: NSViewRepresentable {
         private var brightness: Float = 0
         private var level: Float = 0
         private var lastDrawableSize: CGSize = .zero
-        private var lastHeadroom: Float = 0
         private var observers: [NSObjectProtocol] = []
 
         override init(frame frameRect: NSRect) {
             super.init(frame: frameRect)
             wantsLayer = true
             metalLayer.device = LightRenderer.shared?.device
-            metalLayer.pixelFormat = .rgba16Float
-            metalLayer.colorspace = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3)
-            metalLayer.wantsExtendedDynamicRangeContent = true
+            metalLayer.pixelFormat = .bgra8Unorm_srgb
+            metalLayer.colorspace = CGColorSpace(name: CGColorSpace.displayP3)
+            metalLayer.wantsExtendedDynamicRangeContent = false
             metalLayer.isOpaque = false
             metalLayer.framebufferOnly = true
-            layer?.addSublayer(metalLayer)
+            if LightRenderer.shared != nil { layer?.addSublayer(metalLayer) }
         }
 
         required init?(coder: NSCoder) { fatalError() }
@@ -53,7 +52,8 @@ struct DM7BandLight: NSViewRepresentable {
             let center = NotificationCenter.default
             for (name, object) in [
                 (NSWindow.didChangeScreenNotification, window as AnyObject),
-                (NSApplication.didChangeScreenParametersNotification, NSApp as AnyObject)
+                (NSApplication.didChangeScreenParametersNotification, NSApp as AnyObject),
+                (NSApplication.didBecomeActiveNotification, NSApp as AnyObject)
             ] {
                 observers.append(center.addObserver(forName: name, object: object, queue: .main) { [weak self] _ in
                     self?.render()
@@ -88,10 +88,56 @@ struct DM7BandLight: NSViewRepresentable {
         }
 
         private func render() {
+            guard let renderer = LightRenderer.shared else {
+                needsDisplay = true
+                return
+            }
             let headroom = Float(max(1, window?.screen?.maximumExtendedDynamicRangeColorComponentValue ?? 1))
-            lastHeadroom = headroom
-            LightRenderer.shared?.draw(layer: metalLayer, band: band, shape: shape,
-                                       brightness: brightness, headroom: lastHeadroom, level: level)
+            let extended = headroom > 1
+            if metalLayer.wantsExtendedDynamicRangeContent != extended {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                metalLayer.wantsExtendedDynamicRangeContent = extended
+                metalLayer.pixelFormat = extended ? .rgba16Float : .bgra8Unorm_srgb
+                metalLayer.colorspace = CGColorSpace(name: extended
+                    ? CGColorSpace.extendedLinearDisplayP3 : CGColorSpace.displayP3)
+                CATransaction.commit()
+            }
+            renderer.draw(layer: metalLayer, band: band, shape: shape,
+                          brightness: brightness, headroom: headroom, level: level)
+        }
+
+        override func draw(_ dirtyRect: NSRect) {
+            guard LightRenderer.shared == nil, let context = NSGraphicsContext.current?.cgContext else { return }
+            let colors = DM7PerceptualColor.bandLinearP3
+            let space = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3)!
+            func color(_ index: Int) -> CGColor {
+                let rgb = colors[index]
+                let gain = CGFloat(min(max(brightness, 0), 1))
+                return CGColor(colorSpace: space, components: [
+                    CGFloat(rgb.x) * gain, CGFloat(rgb.y) * gain, CGFloat(rgb.z) * gain, 1
+                ])!
+            }
+            if shape == Shape.meter.rawValue {
+                let segment = max(2, (bounds.height - 27) / 28)
+                for index in 0..<28 where Float(index) / 28 < min(max(level, 0), 1) {
+                    context.setFillColor(color(index > 24 ? 0 : index > 18 ? 2 : 3))
+                    context.fill(CGRect(x: 3, y: 4 + CGFloat(index) * (segment + 1),
+                                        width: max(0, bounds.width - 6), height: segment))
+                }
+                return
+            }
+            context.setStrokeColor(color(min(max(band, 0), 3)))
+            if shape == Shape.ring.rawValue {
+                context.setLineWidth(2)
+                context.strokeEllipse(in: CGRect(x: bounds.midX - 10, y: bounds.midY - 10, width: 20, height: 20))
+            } else {
+                context.setLineWidth(6.3)
+                context.move(to: CGPoint(x: bounds.midX - 15.1, y: bounds.midY + 0.24))
+                context.addQuadCurve(to: CGPoint(x: bounds.midX + 15.1, y: bounds.midY + 0.24),
+                                     control: CGPoint(x: bounds.midX, y: bounds.midY - 3.6))
+                context.strokePath()
+            }
         }
     }
 }
@@ -100,7 +146,8 @@ final class LightRenderer {
     static let shared = LightRenderer()
     let device: MTLDevice
     private let queue: MTLCommandQueue
-    private let pipeline: MTLRenderPipelineState
+    private let extendedPipeline: MTLRenderPipelineState
+    private let standardPipeline: MTLRenderPipelineState
 
     private init?() {
         guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else { return nil }
@@ -151,10 +198,13 @@ final class LightRenderer {
         descriptor.vertexFunction = vertex
         descriptor.fragmentFunction = fragment
         descriptor.colorAttachments[0].pixelFormat = .rgba16Float
-        guard let pipeline = try? device.makeRenderPipelineState(descriptor: descriptor) else { return nil }
+        guard let extendedPipeline = try? device.makeRenderPipelineState(descriptor: descriptor) else { return nil }
+        descriptor.colorAttachments[0].pixelFormat = .bgra8Unorm_srgb
+        guard let standardPipeline = try? device.makeRenderPipelineState(descriptor: descriptor) else { return nil }
         self.device = device
         self.queue = queue
-        self.pipeline = pipeline
+        self.extendedPipeline = extendedPipeline
+        self.standardPipeline = standardPipeline
     }
 
     func draw(layer: CAMetalLayer, band: Int, shape: Float, brightness: Float, headroom: Float, level: Float = 0) {
@@ -180,7 +230,7 @@ final class LightRenderer {
         pass.colorAttachments[0].storeAction = .store
         pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0)
         guard let encoder = command.makeRenderCommandEncoder(descriptor: pass) else { return nil }
-        encoder.setRenderPipelineState(pipeline)
+        encoder.setRenderPipelineState(texture.pixelFormat == .bgra8Unorm_srgb ? standardPipeline : extendedPipeline)
         encoder.setFragmentBytes(&color, length: MemoryLayout<SIMD4<Float>>.stride, index: 0)
         encoder.setFragmentBytes(&params, length: MemoryLayout<SIMD4<Float>>.stride, index: 1)
         encoder.setFragmentBytes(&meterColors, length: MemoryLayout<SIMD4<Float>>.stride * 3, index: 2)
@@ -213,5 +263,26 @@ final class LightRenderer {
         texture.getBytes(&bits, bytesPerRow: 8, from: MTLRegionMake2D(x, y, 1, 1), mipmapLevel: 0)
         return SIMD4(Float(Float16(bitPattern: bits[0])), Float(Float16(bitPattern: bits[1])),
                      Float(Float16(bitPattern: bits[2])), Float(Float16(bitPattern: bits[3])))
+    }
+
+    // The standard target stores transfer-encoded Display P3 in BGRA order.
+    func sampleStandardIndicator(band: Int, shape: Float, brightness: Float,
+                                 x: Int, y: Int, size: CGSize = CGSize(width: 54, height: 15),
+                                 level: Float = 0) -> SIMD4<Float>? {
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm_srgb,
+            width: Int(size.width * 2), height: Int(size.height * 2), mipmapped: false)
+        descriptor.storageMode = .shared
+        descriptor.usage = .renderTarget
+        guard let texture = device.makeTexture(descriptor: descriptor),
+              let command = encode(texture: texture, size: size, band: band, shape: shape,
+                                   brightness: brightness, headroom: 1, level: level)
+        else { return nil }
+        command.commit()
+        command.waitUntilCompleted()
+        guard command.status == .completed else { return nil }
+        var bytes = [UInt8](repeating: 0, count: 4)
+        texture.getBytes(&bytes, bytesPerRow: 4, from: MTLRegionMake2D(x, y, 1, 1), mipmapLevel: 0)
+        return SIMD4(Float(bytes[2]) / 255, Float(bytes[1]) / 255,
+                     Float(bytes[0]) / 255, Float(bytes[3]) / 255)
     }
 }
