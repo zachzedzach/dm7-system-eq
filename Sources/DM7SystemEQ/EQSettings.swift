@@ -101,6 +101,8 @@ struct DM7BandSettings: Equatable, Sendable, Codable {
 struct DM7EQSettings: Equatable, Sendable, Codable {
     var isEnabled = true
     var inputTrimDB = 0.0
+    var postGainDB = 0.0
+    var autoGainEnabled = true
     var highPass = DM7EdgeFilter.highPass
     var lowPass = DM7EdgeFilter.lowPass
     var bands = DM7BandKind.allCases.map(DM7BandSettings.defaults(for:))
@@ -108,7 +110,7 @@ struct DM7EQSettings: Equatable, Sendable, Codable {
     static let `default` = DM7EQSettings()
 
     private enum CodingKeys: String, CodingKey {
-        case isEnabled, inputTrimDB, highPass, lowPass, bands
+        case isEnabled, inputTrimDB, postGainDB, autoGainEnabled, highPass, lowPass, bands
     }
 
     init() {}
@@ -119,6 +121,9 @@ struct DM7EQSettings: Equatable, Sendable, Codable {
         isEnabled = try values.decodeIfPresent(Bool.self, forKey: .isEnabled) ?? isEnabled
         let trim = try values.decodeIfPresent(Double.self, forKey: .inputTrimDB) ?? 0
         inputTrimDB = trim.isFinite ? min(max(trim, -60), 0) : 0
+        let post = try values.decodeIfPresent(Double.self, forKey: .postGainDB) ?? 0
+        postGainDB = post.isFinite ? min(max(post, -20), 20) : 0
+        autoGainEnabled = try values.decodeIfPresent(Bool.self, forKey: .autoGainEnabled) ?? true
         highPass = try (values.decodeIfPresent(DM7EdgeFilter.self, forKey: .highPass) ?? highPass).clamped(for: .highPass)
         lowPass = try (values.decodeIfPresent(DM7EdgeFilter.self, forKey: .lowPass) ?? lowPass).clamped(for: .lowPass)
         bands = try values.decodeIfPresent([DM7BandSettings].self, forKey: .bands) ?? bands

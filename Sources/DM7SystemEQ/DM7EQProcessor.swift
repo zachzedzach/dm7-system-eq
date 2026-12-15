@@ -29,6 +29,10 @@ final class DM7EQProcessor: AudioProcessor {
     private let routeIsDry = Atomic<Bool>(false)
     private var routeFade = RouteFade()
     private let inputGainTarget = Atomic<Float>(1)
+    private let postGainTargetDB = Atomic<Float>(0)
+    private let autoGainEnabled = Atomic<Bool>(true)
+    private var postGain = DM7AutoGain()
+    private let autoGainReadout = Atomic<Float>(0)
     private var inputGain: Float = 1
     private var inputGainStep: Float = 0.00416
     private var cueMix: Float = 0
@@ -110,7 +114,12 @@ final class DM7EQProcessor: AudioProcessor {
         settingsLock.unlock()
         let trim = settings.inputTrimDB.isFinite ? min(max(settings.inputTrimDB, -60), 0) : 0
         inputGainTarget.store(Float(pow(10, trim / 20)), ordering: .relaxed)
+        let post = settings.postGainDB.isFinite ? min(max(settings.postGainDB, -20), 20) : 0
+        postGainTargetDB.store(Float(post), ordering: .relaxed)
+        autoGainEnabled.store(settings.autoGainEnabled, ordering: .relaxed)
         previous.inputTrimDB = settings.inputTrimDB
+        previous.postGainDB = settings.postGainDB
+        previous.autoGainEnabled = settings.autoGainEnabled
         if previous != settings { publishCoefficients(for: settings, sampleRate: rate) }
     }
 
@@ -160,6 +169,7 @@ final class DM7EQProcessor: AudioProcessor {
         cueStep = Float(1 / (rate * 0.010))
         inputGainStep = Float(1 - exp(-1 / (rate * 0.005)))
         inputGain = inputGainTarget.load(ordering: .relaxed)
+        postGain.prepare(sampleRate: rate, manualDB: postGainTargetDB.load(ordering: .relaxed))
         cueMix = cueEnabled.load(ordering: .acquiring) ? 1 : 0
         outputStage.prepare(sampleRate: rate)
         settingsLock.lock()
@@ -200,6 +210,8 @@ final class DM7EQProcessor: AudioProcessor {
         activeDynamics = dynamicsConfiguration.read(fallback: activeDynamics)
         let cueTarget: Float = cueEnabled.load(ordering: .acquiring) ? 1 : 0
         let trimTarget = inputGainTarget.load(ordering: .relaxed)
+        postGain.beginBlock(enabled: autoGainEnabled.load(ordering: .relaxed),
+                            manualDB: postGainTargetDB.load(ordering: .relaxed), frameCount: frameCount)
         let routeGoal = routeTarget.load(ordering: .acquiring)
         routeFade.setTarget(Double(routeGoal), sampleRate: sampleRate.load(ordering: .relaxed),
                             seconds: routeSeconds.load(ordering: .relaxed))
@@ -286,6 +298,10 @@ final class DM7EQProcessor: AudioProcessor {
             let dynamicsGain = gateGainLinear * compressorGainLinear * makeupGain
             var left = samples[offset] * dynamicsGain
             var right = activeChannels > 1 ? samples[offset + 1] * dynamicsGain : left
+            let post = postGain.frame(dryL: directLeft, dryR: directRight,
+                                      wetL: left, wetR: right, stereo: activeChannels > 1)
+            left *= post
+            right *= post
             if cueMix < cueTarget {
                 cueMix = min(cueTarget, cueMix + cueStep)
             } else if cueMix > cueTarget {
@@ -301,7 +317,8 @@ final class DM7EQProcessor: AudioProcessor {
             } else if wet < 1 {
                 left = directLeft + (left - directLeft) * wet
                 right = directRight + (right - directRight) * wet
-                let trimCorrection = RouteFade.trimCompensation(wet: wet, trimGain: inputGain)
+                let effectiveGain = inputGain * (post + (1 - post) * cueMix)
+                let trimCorrection = RouteFade.trimCompensation(wet: wet, trimGain: effectiveGain)
                 left *= trimCorrection
                 right *= trimCorrection
             }
@@ -314,6 +331,8 @@ final class DM7EQProcessor: AudioProcessor {
 
         }
 
+        postGain.endBlock()
+        autoGainReadout.store(postGain.currentAutoDB, ordering: .relaxed)
         analyzerWriteIndex.store(writeIndex, ordering: .releasing)
         if routeFade.isDry { routeIsDry.store(true, ordering: .releasing) }
 
@@ -333,6 +352,8 @@ final class DM7EQProcessor: AudioProcessor {
 
     /// Returns 128 logarithmically spaced, smoothed RTA bars normalized over
     /// the −90 to −20 dBFS display range. Call from the UI thread.
+    var currentAutoGainDB: Float { autoGainReadout.load(ordering: .relaxed) }
+
     func spectrumSnapshot() -> [Float] {
         spectrumSnapshot(values: spectrumValues)
     }

@@ -28,6 +28,12 @@ toward unity on stop or quit. Set the duration from **Audio and
 output → Audio transition time** between 20 ms and 5 s. Trim, EQ and output
 settings stay saved and are restored on start.
 
+**POST** sets gain after EQ and dynamics, from −20 to +20 dB. **AUTO** matches
+the processed program's loudness to the direct signal and shows the current
+correction. It is on by default. Automatic boosts are limited to 12 dB and
+available peak headroom. POST remains an independent adjustment. Both settings
+are saved with the EQ bank and output profile.
+
 The **TRIM** fader beside the PRE EQ meters lowers the signal before EQ and
 dynamics. It ranges from −60 to 0 dB and stays active when EQ is bypassed.
 For a +16.6 dB bass boost, start around −18 dB of trim and watch the output

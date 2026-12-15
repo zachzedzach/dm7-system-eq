@@ -467,6 +467,15 @@ struct MainView: View {
                 .padding(.horizontal, 10)
                 .frame(height: 29)
                 .background(Color(hex: 0x41484A), in: RoundedRectangle(cornerRadius: 3))
+            HeaderValueControl(
+                title: "POST",
+                value: Binding(get: { audio.settings.postGainDB }, set: { audio.settings.postGainDB = $0 }),
+                range: -20...20, decimals: 1, defaultValue: 0, unit: "dB", selection: $turnTarget
+            )
+            .help("Gain after EQ and dynamics")
+            AutoGainControl(meters: audio.meters, enabled: audio.settings.autoGainEnabled) {
+                audio.settings.autoGainEnabled.toggle()
+            }
             Spacer()
             SmallButton(title: "FLAT", action: audio.flattenBands)
             SmallButton(title: "RTA", active: audio.rtaEnabled) { audio.rtaEnabled.toggle() }
@@ -1084,6 +1093,29 @@ private struct SmallButton: View {
                 .background(active ? DM7Palette.green : Color(hex: 0x404749), in: RoundedRectangle(cornerRadius: 3))
         }
         .buttonStyle(.plain)
+    }
+}
+
+private struct AutoGainControl: View {
+    @ObservedObject var meters: DM7LiveMeters
+    let enabled: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 0) {
+                Text("AUTO").font(.custom("Allo Variable", size: 9, relativeTo: .caption).weight(.bold))
+                Text(enabled ? String(format: "%+.1f dB", meters.snapshot.autoGainDB) : "OFF")
+                    .font(.custom("Allo Variable", size: 7, relativeTo: .caption).monospacedDigit())
+            }
+            .foregroundStyle(enabled ? Color(hex: 0x151A15) : DM7Palette.ink)
+            .frame(width: 53, height: 28)
+            .background(enabled ? DM7Palette.green : Color(hex: 0x404749), in: RoundedRectangle(cornerRadius: 3))
+        }
+        .buttonStyle(.plain)
+        .help("Match processed loudness to direct playback")
+        .accessibilityLabel("Automatic gain matching")
+        .accessibilityValue(enabled ? "On" : "Off")
     }
 }
 

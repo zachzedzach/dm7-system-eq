@@ -15,6 +15,7 @@ struct DM7MeterSnapshot: Equatable {
     var outputPeaks: [Float] = [0, 0]
     var gateGainReductionDB: Float = 0
     var compressorGainReductionDB: Float = 0
+    var autoGainDB: Float = 0
 }
 
 @MainActor
@@ -482,7 +483,8 @@ final class SystemEQController: ObservableObject {
             spectrumPeaks: processor.spectrumPeakSnapshot().map(displayLevel),
             inputPeaks: [displayLevel(input.0), displayLevel(input.1)],
             outputPeaks: [displayLevel(output.0), displayLevel(output.1)],
-            gateGainReductionDB: reduction.gate, compressorGainReductionDB: reduction.compressor
+            gateGainReductionDB: reduction.gate, compressorGainReductionDB: reduction.compressor,
+            autoGainDB: (processor.currentAutoGainDB * 10).rounded() / 10
         ))
     }
 
