@@ -165,6 +165,7 @@ final class SystemEQController: ObservableObject {
             dynamicsSettings = savedDynamics
             outputSettings = savedOutput
         }
+        processor.pauseAnalyzer()
         processor.update(settings: settings)
         processor.update(dynamicsSettings: dynamicsSettings)
         processor.update(outputSettings: outputSettings)
@@ -324,6 +325,7 @@ final class SystemEQController: ObservableObject {
                 DispatchQueue.main.async {
                     guard let self else { return }
                     self.engine = nil
+                    self.processor.pauseAnalyzer()
                     if !self.wantsProcessing || self.selectedOutputUID != uid {
                         self.state = .stopped
                         self.activateProfile(for: self.selectedOutputUID)
@@ -406,6 +408,7 @@ final class SystemEQController: ObservableObject {
                 DispatchQueue.main.async {
                     guard let self else { return }
                     self.state = .stopped
+                    self.processor.pauseAnalyzer()
                     self.activateProfile(for: self.selectedOutputUID)
                     if self.wantsProcessing { self.startEngine() }
                     else { self.finishTerminationIfNeeded() }

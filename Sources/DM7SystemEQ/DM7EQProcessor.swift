@@ -48,7 +48,9 @@ final class DM7EQProcessor: AudioProcessor {
     private let sampleRate = Atomic<Double>(44_100)
     private let spectrumPeriod = Atomic<Int>(1_575)
     private var frameCounter = 0
-    private let analyzerSamples = (0..<DM7EQProcessor.analyzerQueueCapacity).map { _ in AtomicFloatCell(0) }
+    // Single producer and consumer. The index release/acquire pairs protect
+    // these slots until the consumer has finished reading them.
+    private let analyzerSamples: UnsafeMutablePointer<Float>
     private let analyzerWriteIndex = Atomic<UInt64>(0)
     private let analyzerReadIndex = Atomic<UInt64>(0)
     private let analyzerQueue: DispatchQueue
@@ -62,6 +64,9 @@ final class DM7EQProcessor: AudioProcessor {
     private var spectrumRing = [Float](repeating: 0, count: DM7EQProcessor.fftSize)
     private var spectrumWriteIndex = 0
     private var spectrumFramesFilled = 0
+    // The analyzer queue owns this plan. Frequency ranges and smoothing depend
+    // only on the sample rate, so compute them once per rate change.
+    private var spectrumPlan: SpectrumAnalysisPlan?
     private let spectrumSequence = Atomic<UInt64>(0)
     private let spectrumValues = (0..<DM7EQProcessor.rtaBinCount).map { _ in AtomicFloatCell(0) }
     private let spectrumPeakValues = (0..<DM7EQProcessor.rtaBinCount).map { _ in AtomicFloatCell(0) }
@@ -80,6 +85,8 @@ final class DM7EQProcessor: AudioProcessor {
     private let compressorReduction = AtomicFloatCell(0)
 
     init() {
+        analyzerSamples = .allocate(capacity: Self.analyzerQueueCapacity)
+        analyzerSamples.initialize(repeating: 0, count: Self.analyzerQueueCapacity)
         analyzerQueue = DispatchQueue(label: "io.github.zachzedzach.dm7systemeq.rta", qos: .userInitiated)
         fftSetup = vDSP_create_fftsetup(Self.fftLog2Size, FFTRadix(kFFTRadix2))
         publishCoefficients(for: controlSettings, sampleRate: 44_100)
@@ -89,6 +96,8 @@ final class DM7EQProcessor: AudioProcessor {
 
     deinit {
         analyzerTimer?.cancel()
+        analyzerSamples.deinitialize(count: Self.analyzerQueueCapacity)
+        analyzerSamples.deallocate()
         if let fftSetup { vDSP_destroy_fftsetup(fftSetup) }
     }
 
@@ -143,6 +152,7 @@ final class DM7EQProcessor: AudioProcessor {
     func prepare(sampleRate newRate: Double) {
         let rate = min(max(newRate, 8_000), 192_000)
         sampleRate.store(rate, ordering: .releasing)
+        analyzerTimer?.schedule(deadline: .now(), repeating: .milliseconds(10), leeway: .milliseconds(2))
         let fadeIn = routeStartArmed.exchange(false, ordering: .acquiringAndReleasing)
         routeFade.reset(fadedIn: fadeIn, sampleRate: rate, seconds: routeSeconds.load(ordering: .relaxed))
         routeIsDry.store(false, ordering: .releasing)
@@ -195,6 +205,8 @@ final class DM7EQProcessor: AudioProcessor {
                             seconds: routeSeconds.load(ordering: .relaxed))
         var blockGateGain: Float = 1
         var blockCompressorGain: Float = 1
+        var writeIndex = analyzerWriteIndex.load(ordering: .relaxed)
+        let readLimit = analyzerReadIndex.load(ordering: .acquiring) + UInt64(Self.analyzerQueueCapacity)
         for frame in 0..<frameCount {
             let offset = frame * channelCount
             // Keep the untrimmed input for the transition to direct playback.
@@ -232,7 +244,10 @@ final class DM7EQProcessor: AudioProcessor {
             let mono = activeChannels > 1
                 ? (samples[offset] + samples[offset + 1]) * 0.5
                 : samples[offset]
-            enqueueSpectrumSample(mono)
+            if writeIndex < readLimit {
+                analyzerSamples[Int(writeIndex & UInt64(Self.analyzerQueueCapacity - 1))] = mono
+                writeIndex += 1
+            }
 
             let detector = activeChannels > 1
                 ? max(abs(samples[offset]), abs(samples[offset + 1]))
@@ -299,6 +314,7 @@ final class DM7EQProcessor: AudioProcessor {
 
         }
 
+        analyzerWriteIndex.store(writeIndex, ordering: .releasing)
         if routeFade.isDry { routeIsDry.store(true, ordering: .releasing) }
 
         let rate = Float(max(sampleRate.load(ordering: .relaxed), 8_000))
@@ -618,14 +634,10 @@ final class DM7EQProcessor: AudioProcessor {
         }
     }
 
-    /// The render callback only copies samples into a bounded lock-free queue.
-    /// FFT work runs on the analyzer queue so UI edits cannot contend with it.
-    private func enqueueSpectrumSample(_ sample: Float) {
-        let writeIndex = analyzerWriteIndex.load(ordering: .relaxed)
-        let readIndex = analyzerReadIndex.load(ordering: .acquiring)
-        guard writeIndex - readIndex < UInt64(Self.analyzerQueueCapacity) else { return }
-        analyzerSamples[Int(writeIndex & UInt64(Self.analyzerQueueCapacity - 1))].value.store(sample, ordering: .relaxed)
-        analyzerWriteIndex.store(writeIndex + 1, ordering: .releasing)
+    // The render callback publishes its bounded queue once per audio block.
+    /// Stop periodic analyzer wakeups once the audio route has stopped.
+    func pauseAnalyzer() {
+        analyzerTimer?.schedule(deadline: .distantFuture)
     }
 
     private func startAnalyzer() {
@@ -639,21 +651,21 @@ final class DM7EQProcessor: AudioProcessor {
     private func consumeAnalyzerSamples() {
         var readIndex = analyzerReadIndex.load(ordering: .relaxed)
         let writeIndex = analyzerWriteIndex.load(ordering: .acquiring)
+        let period = spectrumPeriod.load(ordering: .relaxed)
         while readIndex < writeIndex {
-            let sample = analyzerSamples[Int(readIndex & UInt64(Self.analyzerQueueCapacity - 1))].value.load(ordering: .relaxed)
-            pushSpectrumSample(sample)
+            let sample = analyzerSamples[Int(readIndex & UInt64(Self.analyzerQueueCapacity - 1))]
+            pushSpectrumSample(sample, period: period)
             readIndex += 1
         }
         analyzerReadIndex.store(readIndex, ordering: .releasing)
     }
 
-    private func pushSpectrumSample(_ sample: Float) {
+    private func pushSpectrumSample(_ sample: Float, period: Int) {
         spectrumRing[spectrumWriteIndex] = sample
         spectrumWriteIndex += 1
         if spectrumWriteIndex == Self.fftSize { spectrumWriteIndex = 0 }
         if spectrumFramesFilled < Self.fftSize { spectrumFramesFilled += 1 }
         frameCounter += 1
-        let period = spectrumPeriod.load(ordering: .relaxed)
         if spectrumFramesFilled == Self.fftSize, frameCounter >= period {
             frameCounter = 0
             calculateSpectrum()
@@ -663,7 +675,7 @@ final class DM7EQProcessor: AudioProcessor {
     private func calculateSpectrum() {
         guard let fftSetup else { return }
         for index in 0..<Self.fftSize {
-            let source = (spectrumWriteIndex + index) % Self.fftSize
+            let source = (spectrumWriteIndex + index) & (Self.fftSize - 1)
             fftInput[index] = spectrumRing[source] * fftWindow[index]
         }
 
@@ -686,25 +698,24 @@ final class DM7EQProcessor: AudioProcessor {
 
     private func publishSpectrum(from real: UnsafeMutablePointer<Float>, imaginary: UnsafeMutablePointer<Float>) {
         let rate = sampleRate.load(ordering: .relaxed)
-        let maximumFrequency = min(20_000.0, rate * 0.5)
-        guard maximumFrequency > 20 else { return }
-        let binFrequency = rate / Double(Self.fftSize)
-        let range = maximumFrequency / 20
+        if spectrumPlan?.sampleRate != rate {
+            spectrumPlan = SpectrumAnalysisPlan(sampleRate: rate, binCount: Self.rtaBinCount,
+                                               fftSize: Self.fftSize,
+                                               period: spectrumPeriod.load(ordering: .relaxed))
+        }
+        guard let plan = spectrumPlan else { return }
         let amplitudeScale = Float(4.0 / Double(Self.fftSize))
         let beginning = spectrumSequence.load(ordering: .relaxed)
         spectrumSequence.store(beginning | 1, ordering: .releasing)
-        let elapsedFrames = max(1, spectrumPeriod.load(ordering: .relaxed))
-        let interval = Double(elapsedFrames) / max(rate, 8_000)
-        let attack = Float(1 - exp(-interval / 0.025))
-        let release = Float(exp(-interval / 0.12))
-        let peakRelease = Float(exp(-interval / 0.20))
-        let holdFrames = Int(rate * 0.5)
+        let elapsedFrames = plan.period
+        let attack = plan.attack
+        let release = plan.release
+        let peakRelease = plan.peakRelease
+        let holdFrames = plan.holdFrames
 
         for bucket in 0..<Self.rtaBinCount {
-            let lower = 20 * pow(range, Double(bucket) / Double(Self.rtaBinCount))
-            let upper = 20 * pow(range, Double(bucket + 1) / Double(Self.rtaBinCount))
-            let firstBin = max(1, Int(floor(lower / binFrequency)))
-            let lastBin = min(Self.fftSize / 2 - 1, max(firstBin, Int(ceil(upper / binFrequency))))
+            let firstBin = plan.firstBins[bucket]
+            let lastBin = plan.lastBins[bucket]
             var power: Float = 0
             var count = 0
             if firstBin <= lastBin {
@@ -737,12 +748,52 @@ final class DM7EQProcessor: AudioProcessor {
     }
 }
 
+/// Fixed frequency mapping and smoothing constants for one sample rate.
+struct SpectrumAnalysisPlan {
+    let sampleRate: Double
+    let period: Int
+    let firstBins: [Int]
+    let lastBins: [Int]
+    let attack: Float
+    let release: Float
+    let peakRelease: Float
+    let holdFrames: Int
+
+    init?(sampleRate: Double, binCount: Int, fftSize: Int, period: Int) {
+        let maximumFrequency = min(20_000.0, sampleRate * 0.5)
+        guard maximumFrequency > 20, binCount > 0, fftSize > 2 else { return nil }
+        self.sampleRate = sampleRate
+        self.period = max(1, period)
+        let binFrequency = sampleRate / Double(fftSize)
+        let range = maximumFrequency / 20
+        var first = [Int]()
+        var last = [Int]()
+        first.reserveCapacity(binCount)
+        last.reserveCapacity(binCount)
+        for bucket in 0..<binCount {
+            let lower = 20 * pow(range, Double(bucket) / Double(binCount))
+            let upper = 20 * pow(range, Double(bucket + 1) / Double(binCount))
+            let start = max(1, Int(floor(lower / binFrequency)))
+            first.append(start)
+            last.append(min(fftSize / 2 - 1, max(start, Int(ceil(upper / binFrequency)))))
+        }
+        firstBins = first
+        lastBins = last
+        let interval = Double(self.period) / max(sampleRate, 8_000)
+        attack = Float(1 - exp(-interval / 0.025))
+        release = Float(exp(-interval / 0.12))
+        peakRelease = Float(exp(-interval / 0.20))
+        holdFrames = Int(sampleRate * 0.5)
+    }
+}
+
 private struct BiquadCoefficients: Sendable {
     var b0: Float
     var b1: Float
     var b2: Float
     var a1: Float
     var a2: Float
+    let isIdentity: Bool
 
     static let identity = BiquadCoefficients(b0: 1, b1: 0, b2: 0, a1: 0, a2: 0)
 
@@ -753,6 +804,7 @@ private struct BiquadCoefficients: Sendable {
         self.b2 = Float(b2 / safeA0)
         self.a1 = Float(a1 / safeA0)
         self.a2 = Float(a2 / safeA0)
+        self.isIdentity = self.b0 == 1 && self.b1 == 0 && self.b2 == 0 && self.a1 == 0 && self.a2 == 0
     }
 
     fileprivate init(b0: Float, b1: Float, b2: Float, a1: Float, a2: Float) {
@@ -761,6 +813,7 @@ private struct BiquadCoefficients: Sendable {
         self.b2 = b2
         self.a1 = a1
         self.a2 = a2
+        self.isIdentity = b0 == 1 && b1 == 0 && b2 == 0 && a1 == 0 && a2 == 0
     }
 }
 
@@ -947,11 +1000,17 @@ private struct BiquadState {
     private var y2: Float = 0
 
     mutating func process(_ input: Float) -> Float {
-        let output = coefficients.b0 * input
-            + coefficients.b1 * x1
-            + coefficients.b2 * x2
-            - coefficients.a1 * y1
-            - coefficients.a2 * y2
+        let output: Float
+        if coefficients.isIdentity {
+            output = input
+        } else {
+            output = coefficients.b0 * input
+                + coefficients.b1 * x1
+                + coefficients.b2 * x2
+                - coefficients.a1 * y1
+                - coefficients.a2 * y2
+        }
+        // Keep history current even for bypassed stages so re-enabling is smooth.
         x2 = x1
         x1 = input
         y2 = y1

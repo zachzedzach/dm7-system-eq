@@ -86,9 +86,19 @@ struct DM7MeterRailLayer: NSViewRepresentable {
         private var brightnessObserver: NSObjectProtocol?
         private var segments = 0
         private var decibels: Int?
-        private static let colors = [3, 2, 0].map {
-            NSColor(DM7PerceptualColor.bandColors[$0]).usingColorSpace(.sRGB) ?? .gray
+        private static let colors = [3, 2, 0].flatMap { band -> [CGColor] in
+            let color = NSColor(DM7PerceptualColor.bandColors[band]).usingColorSpace(.sRGB) ?? .gray
+            return [color.withAlphaComponent(0.16).cgColor, color.withAlphaComponent(0.95).cgColor]
         }
+        private static let backgroundColor = NSColor(srgbRed: 23/255, green: 28/255, blue: 30/255, alpha: 1).cgColor
+        private static let textAttributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont(name: "Allo Variable", size: 7) ?? .monospacedDigitSystemFont(ofSize: 7, weight: .regular),
+            .foregroundColor: NSColor(srgbRed: 205/255, green: 210/255, blue: 216/255, alpha: 0.8)
+        ]
+        private var cachedSize: CGSize = .zero
+        private var segmentRects: [CGRect] = []
+        private var segmentColorIndices: [[Int]] = []
+        private var textSizes: [String: CGSize] = [:]
 
         init(meters: DM7LiveMeters, input: Bool, channel: Int) {
             super.init(frame: .zero)
@@ -142,25 +152,44 @@ struct DM7MeterRailLayer: NSViewRepresentable {
             if light.frame != rect { light.frame = rect }
         }
 
+        private func cacheSegments(height: CGFloat) {
+            guard cachedSize != bounds.size || segmentRects.isEmpty else { return }
+            cachedSize = bounds.size
+            let segmentHeight = max(2, (height - 27) / 28)
+            segmentRects = (0..<28).map { index in
+                CGRect(x: 3, y: height - 4 - CGFloat(index + 1) * segmentHeight - CGFloat(index),
+                       width: max(0, bounds.width - 6), height: segmentHeight)
+            }
+            segmentColorIndices = (0...28).map { lit in
+                (0..<28).map { index in
+                    let zone = index > 24 ? 2 : index > 18 ? 1 : 0
+                    return zone * 2 + (index < lit ? 1 : 0)
+                }
+            }
+        }
+
         override func draw(_ dirtyRect: NSRect) {
             guard let context = NSGraphicsContext.current?.cgContext else { return }
             let height = max(0, bounds.height - 12)
-            context.setFillColor(NSColor(srgbRed: 23/255, green: 28/255, blue: 30/255, alpha: 1).cgColor)
+            cacheSegments(height: height)
+            context.setFillColor(Self.backgroundColor)
             context.addPath(CGPath(roundedRect: CGRect(x: 0, y: 0, width: bounds.width, height: height),
                                    cornerWidth: 2, cornerHeight: 2, transform: nil))
             context.fillPath()
-            let segmentHeight = max(2, (height - 27) / 28)
             for index in 0..<28 {
-                let zone = index > 24 ? 2 : index > 18 ? 1 : 0
-                context.setFillColor(Self.colors[zone].withAlphaComponent(index < segments ? 0.95 : 0.16).cgColor)
-                context.fill(CGRect(x: 3, y: height - 4 - CGFloat(index + 1) * segmentHeight - CGFloat(index),
-                                    width: max(0, bounds.width - 6), height: segmentHeight))
+                context.setFillColor(Self.colors[segmentColorIndices[segments][index]])
+                context.fill(segmentRects[index])
             }
-            let text = (decibels.map(String.init) ?? "−∞") as NSString
-            let font = NSFont(name: "Allo Variable", size: 7) ?? .monospacedDigitSystemFont(ofSize: 7, weight: .regular)
-            let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor(srgbRed: 205/255, green: 210/255, blue: 216/255, alpha: 0.8)]
-            let size = text.size(withAttributes: attrs)
-            text.draw(at: CGPoint(x: (bounds.width - size.width) / 2, y: height + 2), withAttributes: attrs)
+            let label = decibels.map(String.init) ?? "−∞"
+            let text = label as NSString
+            let size: CGSize
+            if let cached = textSizes[label] {
+                size = cached
+            } else {
+                size = text.size(withAttributes: Self.textAttributes)
+                textSizes[label] = size
+            }
+            text.draw(at: CGPoint(x: (bounds.width - size.width) / 2, y: height + 2), withAttributes: Self.textAttributes)
         }
     }
 }
