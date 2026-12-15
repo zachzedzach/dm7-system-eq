@@ -224,7 +224,9 @@ final class SystemEQController: ObservableObject {
 
     func refreshOutputs() {
         do {
-            let available = try AudioDevices.outputs()
+            let available = try AudioDevices.outputs().filter {
+                !OutputDevicePolicy.isInternalTapDevice(uid: $0.uid)
+            }
             let systemOutput = try AudioDevices.defaultOutput()
             outputs = available
             if !followsSystemOutput, !available.contains(where: { $0.uid == selectedOutputUID }) {

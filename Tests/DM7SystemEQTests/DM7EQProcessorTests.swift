@@ -4,6 +4,14 @@ import XCTest
 
 @available(macOS 15.0, *)
 final class DM7EQProcessorTests: XCTestCase {
+    func testOutputPickerExcludesOnlyInternalTapDevices() {
+        XCTAssertTrue(OutputDevicePolicy.isInternalTapDevice(uid: "com.coreaudiotapkit.CATap.1234"))
+        XCTAssertFalse(OutputDevicePolicy.isInternalTapDevice(uid: "AirPods-Pro-2"))
+        XCTAssertFalse(OutputDevicePolicy.isInternalTapDevice(uid: "BuiltInSpeakerDevice"))
+        XCTAssertFalse(OutputDevicePolicy.isInternalTapDevice(uid: "MyAggregateDevice"))
+        XCTAssertFalse(OutputDevicePolicy.isInternalTapDevice(uid: "com.coreaudiotapkit.CATapOther"))
+    }
+
     func testInputTrimCreatesHeadroomBeforeBassBoost() {
         var settings = DM7EQSettings.default
         settings.highPass.isEnabled = false

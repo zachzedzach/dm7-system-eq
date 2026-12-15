@@ -16,7 +16,7 @@ headphones or Bluetooth devices connect. Each output remembers its own A/B
 banks, current EQ and trim. New outputs start flat. The first output keeps
 your existing EQ when upgrading. Choose an output from the picker to route
 manually, or enable **Follow Mac output** in the audio menu to resume following
-the Mac. Closing the window stops processing.
+the Mac. The picker hides the app’s internal audio device. Closing the window stops processing.
 
 Drag a window edge or corner to scale the whole console at a fixed aspect
 ratio. **Window → Console Size** also offers size presets and restores the

@@ -1,6 +1,14 @@
 import CoreAudio
 import Foundation
 
+enum OutputDevicePolicy {
+    // CoreAudioTapKit creates this device to carry the processed signal.
+    // Its UID is stable in format even when its display name changes.
+    static func isInternalTapDevice(uid: String) -> Bool {
+        uid.hasPrefix("com.coreaudiotapkit.CATap.")
+    }
+}
+
 final class AudioOutputMonitor {
     private let selectors: [AudioObjectPropertySelector] = [
         kAudioHardwarePropertyDefaultOutputDevice, kAudioHardwarePropertyDevices
