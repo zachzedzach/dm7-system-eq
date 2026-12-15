@@ -16,6 +16,7 @@ struct DM7MeterSnapshot: Equatable {
     var gateGainReductionDB: Float = 0
     var compressorGainReductionDB: Float = 0
     var autoGainDB: Float = 0
+    var outputClipped = false
 }
 
 @MainActor
@@ -484,7 +485,8 @@ final class SystemEQController: ObservableObject {
             inputPeaks: [displayLevel(input.0), displayLevel(input.1)],
             outputPeaks: [displayLevel(output.0), displayLevel(output.1)],
             gateGainReductionDB: reduction.gate, compressorGainReductionDB: reduction.compressor,
-            autoGainDB: (processor.currentAutoGainDB * 10).rounded() / 10
+            autoGainDB: (processor.currentAutoGainDB * 10).rounded() / 10,
+            outputClipped: processor.outputIsClipping
         ))
     }
 

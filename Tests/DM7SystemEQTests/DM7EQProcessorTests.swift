@@ -157,7 +157,7 @@ final class DM7EQProcessorTests: XCTestCase {
         }
     }
 
-    func testSpectrumTapPrecedesDynamicsAndOutputMute() {
+    func testSpectrumFollowsOutputMute() {
         let processor = DM7EQProcessor()
         var dynamics = DM7DynamicsSettings.default
         dynamics.gateEnabled = true
@@ -174,7 +174,44 @@ final class DM7EQProcessorTests: XCTestCase {
             processor.process(buffer.baseAddress!, frameCount: 7_000, channelCount: 2)
         }
         XCTAssertEqual(processor.peakSnapshot().0, 0)
-        XCTAssertTrue(waitUntil(timeout: 1.5) { (processor.spectrumSnapshot().max() ?? 0) > 0.25 })
+        Thread.sleep(forTimeInterval: 0.3)
+        XCTAssertEqual(processor.spectrumSnapshot().max() ?? 0, 0, accuracy: 0.001)
+    }
+
+    func testSpectrumKeepsOppositePhaseStereoAndFollowsOutputGain() {
+        let processor = DM7EQProcessor()
+        var settings = DM7EQSettings.default
+        settings.highPass.isEnabled = false
+        settings.autoGainEnabled = false
+        processor.update(settings: settings)
+        var output = DM7OutputSettings.default
+        output.gainDB = -12
+        processor.update(outputSettings: output)
+        processor.prepare(sampleRate: 48_000)
+        var samples = tone(frequency: 1_000, sampleRate: 48_000, frames: 12_000, amplitude: 0.5)
+        for index in stride(from: 1, to: samples.count, by: 2) { samples[index] *= -1 }
+        samples.withUnsafeMutableBufferPointer {
+            processor.process($0.baseAddress!, frameCount: 12_000, channelCount: 2)
+        }
+        XCTAssertTrue(waitUntil(timeout: 1.5) { (processor.spectrumSnapshot().max() ?? 0) > 0.5 })
+        XCTAssertLessThan(processor.spectrumSnapshot().max() ?? 1, 0.85)
+    }
+
+    func testOutputClipIndicatorHoldsForTwoSeconds() {
+        let processor = DM7EQProcessor()
+        var settings = DM7EQSettings.default
+        settings.highPass.isEnabled = false
+        settings.autoGainEnabled = false
+        processor.update(settings: settings)
+        processor.prepare(sampleRate: 48_000)
+        var peak: [Float] = [1.1, 0]
+        peak.withUnsafeMutableBufferPointer { processor.process($0.baseAddress!, frameCount: 1, channelCount: 2) }
+        XCTAssertTrue(processor.outputIsClipping)
+        var silence = [Float](repeating: 0, count: 48_000 * 2)
+        silence.withUnsafeMutableBufferPointer { processor.process($0.baseAddress!, frameCount: 48_000, channelCount: 2) }
+        XCTAssertTrue(processor.outputIsClipping)
+        silence.withUnsafeMutableBufferPointer { processor.process($0.baseAddress!, frameCount: 48_000, channelCount: 2) }
+        XCTAssertFalse(processor.outputIsClipping)
     }
 
     func testCueCrossfadesDrySignalAndKeepsOutputControlsActive() {

@@ -79,6 +79,11 @@ meters. Trim changes are smoothed and saved with the bank or scene.
   settings. Select an empty slot to store it; select a stored slot to recall it.
   Use the slot's menu to replace it with the current mix.
 
+The RTA reads the final stereo output and uses the louder channel in each bin.
+Its right-hand scale is −70 to 0 dBFS. **OUT CLIP** holds for two seconds when
+an output sample reaches full scale. The EQ curve uses the separate left-hand
+gain scale. The app cannot see clipping in the source or after the audio device.
+
 The audio spectrum visualizer (RTA) uses 128 logarithmic bars with smoothing and separate peak caps held for
 half a second. The other channel tiles show the console layout; this app
 routes one stereo system mix.

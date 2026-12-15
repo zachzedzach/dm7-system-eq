@@ -105,8 +105,9 @@ private struct StaticGraphLayer: View, Equatable {
 }
 
 private struct GraphGridLayer: View, Equatable {
+    let showRTA: Bool
     let draw: (inout GraphicsContext, CGSize) -> Void
-    static func == (lhs: Self, rhs: Self) -> Bool { true }
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.showRTA == rhs.showRTA }
     var body: some View { Canvas { context, size in draw(&context, size) } }
 }
 
@@ -136,12 +137,16 @@ struct DM7ResponseGraph: View {
         GeometryReader { geometry in
             let key = StaticGraphKey(settings: displayedSettings, selectedBand: selectedBand)
             ZStack {
-                GraphGridLayer(draw: drawGrid).equatable()
+                GraphGridLayer(showRTA: rtaEnabled, draw: drawGrid).equatable()
                 StaticGraphLayer(key: key, draw: drawCurveFill).equatable()
                 DM7SpectrumLayer(meters: meters, enabled: rtaEnabled)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
                 StaticGraphLayer(key: key, draw: drawForeground).equatable()
+                OutputClipIndicator(meters: meters)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                    .padding(.trailing, right + 4)
+                    .allowsHitTesting(false)
             }
             .contentShape(Rectangle())
             .gesture(
@@ -195,6 +200,17 @@ struct DM7ResponseGraph: View {
             var line = Path(); line.move(to: CGPoint(x: plot.minX, y: y)); line.addLine(to: CGPoint(x: plot.maxX, y: y))
             context.stroke(line, with: .color(db == 0 ? Color(hex: 0x8FAE3F) : Color(hex: 0x3B3D45)), lineWidth: db == 0 ? 1.35 : 0.8)
             context.draw(Text(db > 0 ? "+\(db)" : "\(db)").font(.custom("Allo Variable", size: 8)).foregroundColor(Color(hex: 0xB5BCBD)), at: CGPoint(x: 18, y: y))
+            if rtaEnabled {
+                let level = Int((Double(20 - db) / 40 * 70).rounded())
+                context.draw(Text(level == 0 ? "0" : "−\(level)")
+                    .font(.custom("Allo Variable", size: 7).monospacedDigit())
+                    .foregroundColor(Color(hex: 0xAABAC2)),
+                    at: CGPoint(x: plot.maxX + 15, y: y))
+            }
+        }
+        if rtaEnabled {
+            context.draw(Text("dBFS").font(.custom("Allo Variable", size: 6))
+                .foregroundColor(Color(hex: 0xAABAC2)), at: CGPoint(x: plot.maxX + 15, y: 5))
         }
 
         let ticks: [(Double, String)] = [(20,"20"),(50,"50"),(100,"100"),(200,"200"),(500,"500"),(1_000,"1k"),(2_000,"2k"),(5_000,"5k"),(10_000,"10k"),(20_000,"20k")]
@@ -407,6 +423,22 @@ struct DM7ResponseGraph: View {
     }
     private func yForGain(_ gain: Double, plot: CGRect) -> CGFloat {
         plot.minY + CGFloat((20 - min(max(gain, -20), 20)) / 40) * plot.height
+    }
+}
+
+private struct OutputClipIndicator: View {
+    @ObservedObject var meters: DM7LiveMeters
+
+    var body: some View {
+        if meters.snapshot.outputClipped {
+            Text("OUT CLIP")
+                .font(.custom("Allo Variable", size: 8).weight(.bold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 2)
+                .background(Color(red: 0.72, green: 0.13, blue: 0.13), in: RoundedRectangle(cornerRadius: 2))
+                .accessibilityLabel("Output clipping")
+        }
     }
 }
 

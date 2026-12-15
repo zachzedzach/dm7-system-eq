@@ -66,6 +66,8 @@ final class DM7EQProcessor: AudioProcessor {
     private var fftReal = [Float](repeating: 0, count: DM7EQProcessor.fftSize / 2)
     private var fftImaginary = [Float](repeating: 0, count: DM7EQProcessor.fftSize / 2)
     private var spectrumRing = [Float](repeating: 0, count: DM7EQProcessor.fftSize)
+    private var spectrumRightRing = [Float](repeating: 0, count: DM7EQProcessor.fftSize)
+    private var leftFFTPower = [Float](repeating: 0, count: DM7EQProcessor.fftSize / 2)
     private var spectrumWriteIndex = 0
     private var spectrumFramesFilled = 0
     // The analyzer queue owns this plan. Frequency ranges and smoothing depend
@@ -81,6 +83,8 @@ final class DM7EQProcessor: AudioProcessor {
     private var heldRightPeak: Float = 0
     private var heldInputLeftPeak: Float = 0
     private var heldInputRightPeak: Float = 0
+    private var outputClipFrames = 0
+    private let outputClip = Atomic<Bool>(false)
     private let inputPeakLeft = AtomicFloatCell(0)
     private let inputPeakRight = AtomicFloatCell(0)
     private let outputPeakLeft = AtomicFloatCell(0)
@@ -89,8 +93,8 @@ final class DM7EQProcessor: AudioProcessor {
     private let compressorReduction = AtomicFloatCell(0)
 
     init() {
-        analyzerSamples = .allocate(capacity: Self.analyzerQueueCapacity)
-        analyzerSamples.initialize(repeating: 0, count: Self.analyzerQueueCapacity)
+        analyzerSamples = .allocate(capacity: Self.analyzerQueueCapacity * 2)
+        analyzerSamples.initialize(repeating: 0, count: Self.analyzerQueueCapacity * 2)
         analyzerQueue = DispatchQueue(label: "io.github.zachzedzach.dm7systemeq.rta", qos: .userInitiated)
         fftSetup = vDSP_create_fftsetup(Self.fftLog2Size, FFTRadix(kFFTRadix2))
         publishCoefficients(for: controlSettings, sampleRate: 44_100)
@@ -100,7 +104,7 @@ final class DM7EQProcessor: AudioProcessor {
 
     deinit {
         analyzerTimer?.cancel()
-        analyzerSamples.deinitialize(count: Self.analyzerQueueCapacity)
+        analyzerSamples.deinitialize(count: Self.analyzerQueueCapacity * 2)
         analyzerSamples.deallocate()
         if let fftSetup { vDSP_destroy_fftsetup(fftSetup) }
     }
@@ -165,6 +169,8 @@ final class DM7EQProcessor: AudioProcessor {
         let fadeIn = routeStartArmed.exchange(false, ordering: .acquiringAndReleasing)
         routeFade.reset(fadedIn: fadeIn, sampleRate: rate, seconds: routeSeconds.load(ordering: .relaxed))
         routeIsDry.store(false, ordering: .releasing)
+        outputClipFrames = 0
+        outputClip.store(false, ordering: .relaxed)
         spectrumPeriod.store(max(1, Int(rate / 28)), ordering: .releasing)
         cueStep = Float(1 / (rate * 0.010))
         inputGainStep = Float(1 - exp(-1 / (rate * 0.005)))
@@ -251,16 +257,6 @@ final class DM7EQProcessor: AudioProcessor {
                 samples[offset + channel] = value
             }
 
-            // The analyzer listens immediately after EQ, before dynamics and
-            // the output fader, pan, delay, and mute.
-            let mono = activeChannels > 1
-                ? (samples[offset] + samples[offset + 1]) * 0.5
-                : samples[offset]
-            if writeIndex < readLimit {
-                analyzerSamples[Int(writeIndex & UInt64(Self.analyzerQueueCapacity - 1))] = mono
-                writeIndex += 1
-            }
-
             let detector = activeChannels > 1
                 ? max(abs(samples[offset]), abs(samples[offset + 1]))
                 : abs(samples[offset])
@@ -328,7 +324,13 @@ final class DM7EQProcessor: AudioProcessor {
                 samples[offset + 1] = right
                 blockPeakRight = max(blockPeakRight, abs(right))
             }
-
+            // Analyze the final stereo output, including dynamics, gain and mute.
+            if writeIndex < readLimit {
+                let slot = Int(writeIndex & UInt64(Self.analyzerQueueCapacity - 1)) * 2
+                analyzerSamples[slot] = left
+                analyzerSamples[slot + 1] = right
+                writeIndex += 1
+            }
         }
 
         postGain.endBlock()
@@ -337,6 +339,12 @@ final class DM7EQProcessor: AudioProcessor {
         if routeFade.isDry { routeIsDry.store(true, ordering: .releasing) }
 
         let rate = Float(max(sampleRate.load(ordering: .relaxed), 8_000))
+        if max(blockPeakLeft, blockPeakRight) >= 1 {
+            outputClipFrames = Int(rate * 2)
+        } else {
+            outputClipFrames = max(0, outputClipFrames - frameCount)
+        }
+        outputClip.store(outputClipFrames > 0, ordering: .relaxed)
         let release = expf(-Float(frameCount) / (rate * 0.28))
         heldInputLeftPeak = max(blockInputPeakLeft, heldInputLeftPeak * release)
         heldInputRightPeak = max(blockInputPeakRight, heldInputRightPeak * release)
@@ -350,9 +358,10 @@ final class DM7EQProcessor: AudioProcessor {
         compressorReduction.value.store(Self.gainReductionDB(blockCompressorGain), ordering: .relaxed)
     }
 
-    /// Returns 128 logarithmically spaced, smoothed RTA bars normalized over
-    /// the −90 to −20 dBFS display range. Call from the UI thread.
+    /// Returns 128 logarithmically spaced output bars normalized over
+    /// −70 to 0 dBFS. Each bin follows the louder stereo channel.
     var currentAutoGainDB: Float { autoGainReadout.load(ordering: .relaxed) }
+    var outputIsClipping: Bool { outputClip.load(ordering: .relaxed) }
 
     func spectrumSnapshot() -> [Float] {
         spectrumSnapshot(values: spectrumValues)
@@ -674,15 +683,16 @@ final class DM7EQProcessor: AudioProcessor {
         let writeIndex = analyzerWriteIndex.load(ordering: .acquiring)
         let period = spectrumPeriod.load(ordering: .relaxed)
         while readIndex < writeIndex {
-            let sample = analyzerSamples[Int(readIndex & UInt64(Self.analyzerQueueCapacity - 1))]
-            pushSpectrumSample(sample, period: period)
+            let slot = Int(readIndex & UInt64(Self.analyzerQueueCapacity - 1)) * 2
+            pushSpectrumSample(analyzerSamples[slot], right: analyzerSamples[slot + 1], period: period)
             readIndex += 1
         }
         analyzerReadIndex.store(readIndex, ordering: .releasing)
     }
 
-    private func pushSpectrumSample(_ sample: Float, period: Int) {
+    private func pushSpectrumSample(_ sample: Float, right: Float, period: Int) {
         spectrumRing[spectrumWriteIndex] = sample
+        spectrumRightRing[spectrumWriteIndex] = right
         spectrumWriteIndex += 1
         if spectrumWriteIndex == Self.fftSize { spectrumWriteIndex = 0 }
         if spectrumFramesFilled < Self.fftSize { spectrumFramesFilled += 1 }
@@ -695,9 +705,14 @@ final class DM7EQProcessor: AudioProcessor {
 
     private func calculateSpectrum() {
         guard let fftSetup else { return }
+        transformSpectrum(right: false, setup: fftSetup)
+        transformSpectrum(right: true, setup: fftSetup)
+    }
+
+    private func transformSpectrum(right: Bool, setup: FFTSetup) {
         for index in 0..<Self.fftSize {
             let source = (spectrumWriteIndex + index) & (Self.fftSize - 1)
-            fftInput[index] = spectrumRing[source] * fftWindow[index]
+            fftInput[index] = (right ? spectrumRightRing[source] : spectrumRing[source]) * fftWindow[index]
         }
 
         fftInput.withUnsafeMutableBufferPointer { input in
@@ -710,8 +725,14 @@ final class DM7EQProcessor: AudioProcessor {
                     inputBase.withMemoryRebound(to: DSPComplex.self, capacity: Self.fftSize / 2) { complexInput in
                     vDSP_ctoz(complexInput, 2, &split, 1, vDSP_Length(Self.fftSize / 2))
                     }
-                    vDSP_fft_zrip(fftSetup, &split, 1, Self.fftLog2Size, FFTDirection(FFT_FORWARD))
-                    publishSpectrum(from: realBase, imaginary: imaginaryBase)
+                    vDSP_fft_zrip(setup, &split, 1, Self.fftLog2Size, FFTDirection(FFT_FORWARD))
+                    if right {
+                        publishSpectrum(from: realBase, imaginary: imaginaryBase)
+                    } else {
+                        for bin in 1..<(Self.fftSize / 2) {
+                            leftFFTPower[bin] = realBase[bin] * realBase[bin] + imaginaryBase[bin] * imaginaryBase[bin]
+                        }
+                    }
                 }
             }
         }
@@ -725,7 +746,9 @@ final class DM7EQProcessor: AudioProcessor {
                                                period: spectrumPeriod.load(ordering: .relaxed))
         }
         guard let plan = spectrumPlan else { return }
-        let amplitudeScale = Float(4.0 / Double(Self.fftSize))
+        // vDSP's real forward FFT doubles the result. The Hann window has
+        // a coherent gain of 0.5, so a full-scale bin-centered sine reads 0 dBFS.
+        let amplitudeScale = Float(2.0 / Double(Self.fftSize))
         let beginning = spectrumSequence.load(ordering: .relaxed)
         spectrumSequence.store(beginning | 1, ordering: .releasing)
         let elapsedFrames = plan.period
@@ -741,14 +764,14 @@ final class DM7EQProcessor: AudioProcessor {
             var count = 0
             if firstBin <= lastBin {
                 for bin in firstBin...lastBin {
-                    let magnitude = hypotf(real[bin], imaginary[bin]) * amplitudeScale
-                    power += magnitude * magnitude
+                    let rightPower = real[bin] * real[bin] + imaginary[bin] * imaginary[bin]
+                    power += max(leftFFTPower[bin], rightPower) * amplitudeScale * amplitudeScale
                     count += 1
                 }
             }
             let rms = sqrtf(power / Float(max(count, 1)))
             let decibels = 20 * log10f(max(rms, 1e-9))
-            let normalized = min(max((decibels + 90) / 70, 0), 1)
+            let normalized = min(max((decibels + 70) / 70, 0), 1)
             let previous = smoothedSpectrum[bucket]
             smoothedSpectrum[bucket] = normalized >= previous
                 ? previous + (normalized - previous) * attack
