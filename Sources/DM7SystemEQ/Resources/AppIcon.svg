@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="fascia" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#292a2d"/>
+      <stop offset="1" stop-color="#111214"/>
+    </linearGradient>
+    <linearGradient id="face" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#090a0b"/>
+      <stop offset="1" stop-color="#020303"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Dark console fascia and inset black faceplate. -->
+  <rect width="1024" height="1024" rx="190" fill="url(#fascia)"/>
+  <rect x="45" y="45" width="934" height="934" rx="145" fill="url(#face)" stroke="#55575b" stroke-width="8"/>
+  <path d="M78 107 Q78 78 107 78 H917" fill="none" stroke="#ffffff" stroke-opacity=".08" stroke-width="5"/>
+
+  <!-- The wordmark is wide and low, as on the console face. -->
+  <g transform="translate(-20 230) scale(1 .55)">
+  <!-- Traced geometric DM7 wordmark. -->
+  <g fill="#f5f5f3" fill-rule="evenodd">
+    <path transform="translate(6.3 0) scale(.94 1)" d="M105 328 H258 C348 328 392 370 392 450 C392 530 348 572 258 572 H105 Z
+             M163 361 V539 H250 C306 539 332 510 332 450 C332 390 306 361 250 361 Z"/>
+    <path transform="translate(22 0) scale(.9 1)" d="M420 572 V328 H478 L550 408 Q572 433 594 408 L666 328 H724 V572 H657 V439 L596 505 Q572 530 548 505 L487 439 V572 Z"/>
+    <path transform="translate(-241 0) scale(1.25 1)" d="M758 328 H945 Q964 328 964 347 V383 L836 572 H752 L881 365 H758 Z"/>
+  </g>
+
+  <!-- Compact's squared, open-stroke lettering. -->
+  <g transform="translate(48 -350) scale(1 1.55)" fill="none" stroke="#e7e7e5" stroke-width="15" stroke-linecap="square" stroke-linejoin="round">
+    <path d="M402 636 H353 Q340 636 340 649 V686 Q340 699 353 699 H402"/>
+    <rect x="420" y="636" width="59" height="63" rx="9"/>
+    <path d="M499 699 V636 H510 L540 672 L570 636 H581 V699"/>
+    <path d="M601 699 V636 H645 Q659 636 659 650 V658 Q659 672 645 672 H601"/>
+    <path d="M675 699 L703 636 H717 L745 699 M688 672 H732"/>
+    <path d="M826 636 H777 Q764 636 764 649 V686 Q764 699 777 699 H826"/>
+    <path d="M844 636 H907 M875 636 V699"/>
+  </g>
+  </g>
+</svg>

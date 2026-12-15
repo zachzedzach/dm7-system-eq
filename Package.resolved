@@ -1,0 +1,15 @@
+{
+  "originHash" : "4575493a76967b9e1bc98a354a83fada7fa194287036b8d71a356ef08ac79815",
+  "pins" : [
+    {
+      "identity" : "coreaudiotapkit",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/CJStanfield/CoreAudioTapKit.git",
+      "state" : {
+        "revision" : "aab395f1e8e5dd1bd369c3bbfcf5c6bdca85e099",
+        "version" : "0.1.0"
+      }
+    }
+  ],
+  "version" : 3
+}
